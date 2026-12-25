@@ -12656,12 +12656,71 @@ return f;
 })(),
 };
 },
+hasNativeBt() {
+return Boolean(
+typeof window !== 'undefined' &&
+window.CaptainNative &&
+typeof window.CaptainNative.btIsAvailable === 'function' &&
+window.CaptainNative.btIsAvailable()
+);
+},
+isBluetoothReady() {
+if (this.hasNativeBt()) {
+try {
+return Boolean(window.CaptainNative.btIsConnected());
+} catch (_) {
+return false;
+}
+}
+return Boolean(this.bluetoothCharacteristic && this.bluetoothDevice && this.bluetoothDevice.gatt && this.bluetoothDevice.gatt.connected);
+},
+_installNativeBtCallbacks() {
+if (this._nativeBtCallbacksInstalled || !this.hasNativeBt()) return;
+this._nativeBtCallbacksInstalled = true;
+this._nativeBtPendingWrites = new Map();
+this._nativeBtWriteSeq = 0;
+window.__captainNativeBtEvent = (status, name, detail) => {
+this.isBluetoothConnecting = false;
+if (status === 'connected' || status === 'restored') {
+this._manualDisconnect = false;
+const printerName = name || 'Thermal Printer';
+this.bluetoothDevice = { name: printerName, id: detail || '', isNativeSpp: true };
+this.bluetoothCharacteristic = { isNativeSpp: true };
+this.updateBluetoothUI('connected', printerName);
+showToast(
+status === 'restored'
+? `Printer Bluetooth (${printerName}) tersambung kembali.`
+: `Terhubung ke printer Bluetooth: ${printerName}!`,
+'emerald'
+);
+} else if (status === 'disconnected' || status === 'cancelled') {
+this.bluetoothDevice = null;
+this.bluetoothCharacteristic = null;
+this.updateBluetoothUI('disconnected');
+} else if (status === 'error') {
+this.bluetoothDevice = null;
+this.bluetoothCharacteristic = null;
+this.updateBluetoothUI('disconnected');
+if (detail) {
+showToast(`Gagal koneksi Bluetooth: ${detail}`, 'pink');
+}
+}
+};
+window.__captainNativeBtWriteResult = (cbId, ok, errMsg) => {
+const entry = this._nativeBtPendingWrites && this._nativeBtPendingWrites.get(cbId);
+if (!entry) return;
+this._nativeBtPendingWrites.delete(cbId);
+if (ok) entry.resolve();
+else entry.reject(new Error(errMsg || 'Gagal mengirim data ke printer Bluetooth'));
+};
+},
 init() {
+this._installNativeBtCallbacks();
 this.updateBluetoothUI('disconnected');
 this.tryRestorePermittedBluetoothDevice();
 },
 handleHeaderBadgeClick() {
-if (this.bluetoothCharacteristic && this.bluetoothDevice?.gatt?.connected) {
+if (this.isBluetoothReady()) {
 openModal('modalSettings');
 } else {
 this.connectBluetooth();
@@ -12739,6 +12798,14 @@ async connectBluetoothPrinter() {
 return this.connectBluetooth();
 },
 async _doConnectBluetooth() {
+if (this.hasNativeBt()) {
+this._installNativeBtCallbacks();
+this._manualDisconnect = false;
+this.isBluetoothConnecting = true;
+this.updateBluetoothUI('connecting');
+window.CaptainNative.btPickAndConnect();
+return;
+}
 if (!navigator.bluetooth) {
 showToast('Browser ini belum mendukung Web Bluetooth. Disarankan menggunakan Google Chrome di Android atau Windows.', 'pink');
 return;
@@ -12817,6 +12884,18 @@ showToast(`Terhubung ke printer Bluetooth: ${device.name || 'Printer'}!`, 'emera
 return true;
 },
 async ensureConnected() {
+if (this.hasNativeBt()) {
+this._installNativeBtCallbacks();
+if (window.CaptainNative.btIsConnected()) {
+const name = window.CaptainNative.btGetConnectedName() || 'Thermal Printer';
+this.bluetoothDevice = { name, id: '', isNativeSpp: true };
+this.bluetoothCharacteristic = { isNativeSpp: true };
+return true;
+}
+if (this._manualDisconnect) return false;
+window.CaptainNative.btAutoConnectLast();
+return false;
+}
 if (this.bluetoothCharacteristic && this.bluetoothDevice && this.bluetoothDevice.gatt && this.bluetoothDevice.gatt.connected) {
 return true;
 }
@@ -12830,6 +12909,19 @@ return true;
 return await this.tryRestorePermittedBluetoothDevice();
 },
 async tryRestorePermittedBluetoothDevice() {
+if (this.hasNativeBt()) {
+this._installNativeBtCallbacks();
+if (this._manualDisconnect) return false;
+if (window.CaptainNative.btIsConnected()) {
+const name = window.CaptainNative.btGetConnectedName() || 'Thermal Printer';
+this.bluetoothDevice = { name, id: '', isNativeSpp: true };
+this.bluetoothCharacteristic = { isNativeSpp: true };
+this.updateBluetoothUI('connected', name);
+return true;
+}
+window.CaptainNative.btAutoConnectLast();
+return false;
+}
 if (!navigator.bluetooth || typeof navigator.bluetooth.getDevices !== 'function') return false;
 if (this.bluetoothCharacteristic || this.isBluetoothConnecting || this._manualDisconnect) return false;
 try {
@@ -12886,6 +12978,14 @@ this._manualDisconnect = true;
 if (this._reconnectTimer) {
 clearTimeout(this._reconnectTimer);
 this._reconnectTimer = null;
+}
+if (this.hasNativeBt()) {
+try { window.CaptainNative.btDisconnect(); } catch (_) {}
+this.bluetoothDevice = null;
+this.bluetoothCharacteristic = null;
+this.updateBluetoothUI('disconnected');
+showToast('Koneksi Bluetooth printer diputus.', 'cyan');
+return;
 }
 if (this.bluetoothDevice && this.bluetoothDevice.gatt && this.bluetoothDevice.gatt.connected) {
 this.bluetoothDevice.gatt.disconnect();
@@ -13003,6 +13103,27 @@ async _sendRawBytesNow(byteArray) {
 const char = this.bluetoothCharacteristic;
 if (!char) {
 throw new Error('Bluetooth printer tidak terhubung');
+}
+if (char.isNativeSpp && this.hasNativeBt()) {
+this._installNativeBtCallbacks();
+let binary = '';
+const step = 0x8000;
+for (let i = 0; i < byteArray.length; i += step) {
+binary += String.fromCharCode.apply(null, byteArray.subarray(i, Math.min(i + step, byteArray.length)));
+}
+const b64 = btoa(binary);
+const cbId = 'bt_' + (++this._nativeBtWriteSeq);
+return await new Promise((resolve, reject) => {
+const timer = setTimeout(() => {
+this._nativeBtPendingWrites.delete(cbId);
+reject(new Error('Timeout mengirim data ke printer Bluetooth'));
+}, 15000);
+this._nativeBtPendingWrites.set(cbId, {
+resolve: () => { clearTimeout(timer); resolve(); },
+reject: (err) => { clearTimeout(timer); reject(err); }
+});
+window.CaptainNative.btWriteBase64(b64, cbId);
+});
 }
 const props = char.properties || {};
 const canWriteWithResp = Boolean(props.write && (typeof char.writeValueWithResponse === 'function' || typeof char.writeValue === 'function'));
