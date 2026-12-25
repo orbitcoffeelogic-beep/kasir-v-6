@@ -4252,6 +4252,9 @@ else if (type === 'newOrder') triggerHaptic([35, 50, 60]);
 else if (type === 'rush') triggerHaptic([50, 40, 50, 40, 80]);
 else if (type === 'overdue') triggerHaptic([80, 35, 80, 35, 80, 35, 120]);
 if (!audioEnabled) return;
+if (type !== 'pop' && window.CaptainNative && typeof window.CaptainNative.ensureAlarmVolume === 'function') {
+try { window.CaptainNative.ensureAlarmVolume(); } catch (_) {}
+}
 try {
 const ctx = getAudioContext();
 if (!ctx) return;
@@ -4355,6 +4358,7 @@ playTone(170, 'triangle', 0.12, 0.18, 0.12);
 function syncAudioToggleUI() {
 const iconEl = document.getElementById('audioIcon');
 const badgeEl = document.getElementById('audioToggleBadge');
+const headerMutedEl = document.getElementById('headerAudioMutedBadge');
 if (iconEl) iconEl.innerHTML = audioEnabled ? uiIcon('bell') : uiIcon('bell-off');
 if (badgeEl) {
 badgeEl.textContent = audioEnabled ? 'Aktif' : 'Mati';
@@ -4362,15 +4366,23 @@ badgeEl.className = audioEnabled
 ? 'px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0'
 : 'px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 shrink-0';
 }
+if (headerMutedEl) {
+headerMutedEl.classList.toggle('hidden', audioEnabled);
+}
 }
 function toggleAudio() {
 audioEnabled = !audioEnabled;
 syncAudioToggleUI();
-showToast(audioEnabled ? 'Suara notifikasi diaktifkan.' : 'Suara notifikasi dibisukan.', 'navy');
+showToast(audioEnabled ? 'Suara notifikasi diaktifkan.' : 'Suara notifikasi dibisukan (peringatan visual tetap aktif).', 'navy');
 if (audioEnabled) {
+if (window.CaptainNative && typeof window.CaptainNative.ensureAlarmVolume === 'function') {
+try { window.CaptainNative.ensureAlarmVolume(); } catch (_) {}
+}
+if (typeof OverdueAlarmEngine !== 'undefined' && OverdueAlarmEngine.isRinging) {
+playNotificationSound('overdue');
+} else {
 playNotificationSound('ready');
-} else if (typeof OverdueAlarmEngine !== 'undefined') {
-OverdueAlarmEngine.stop(false);
+}
 }
 }
 const OverdueAlarmEngine = {
@@ -4378,10 +4390,37 @@ isRinging: false,
 activeOrderId: null,
 activeLocation: '',
 intervalId: null,
-silencedOrderIds: new Set(),
+tickCount: 0,
+snoozedUntil: new Map(),
 activeToastEl: null,
 OVERDUE_MS: 600000,
+SNOOZE_MS: 180000,
 REPEAT_INTERVAL_MS: 1400,
+isSnoozed(orderId, nowMs = Date.now()) {
+if (!orderId) return false;
+const until = this.snoozedUntil.get(orderId);
+if (!until) return false;
+if (until <= nowMs) {
+this.snoozedUntil.delete(orderId);
+return false;
+}
+return true;
+},
+notifyNativeFeedback(playAudio) {
+if (playAudio && audioEnabled) {
+if (window.CaptainNative && typeof window.CaptainNative.ensureAlarmVolume === 'function') {
+try { window.CaptainNative.ensureAlarmVolume(); } catch (_) {}
+}
+playNotificationSound('overdue');
+}
+if (this.tickCount % 3 === 0) {
+if (window.CaptainNative && typeof window.CaptainNative.vibrateAlert === 'function') {
+try { window.CaptainNative.vibrateAlert(); } catch (_) {}
+} else if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+try { navigator.vibrate([250, 120, 250]); } catch (_) {}
+}
+}
+},
 getActiveOverdueOrders(excludeOrderId = null) {
 if (typeof appState === 'undefined' || !Array.isArray(appState.orders)) return [];
 const nowMs = Date.now();
@@ -4392,7 +4431,7 @@ o.orderId !== excludeOrderId &&
 o.status === 'DIPROSES' &&
 o.createdAtMs &&
 (nowMs - o.createdAtMs) > this.OVERDUE_MS &&
-!this.silencedOrderIds.has(o.orderId)
+!this.isSnoozed(o.orderId, nowMs)
 );
 },
 clearOverdueToast() {
@@ -4413,7 +4452,7 @@ const showDismissBtn = (typeof currentRole !== 'undefined' && currentRole !== 'b
 toast.className = 'pointer-events-auto px-4 py-3 rounded-2xl border shadow-lg text-xs font-bold flex items-center justify-between gap-3 transition-all duration-300 bg-rose-600 text-white border-rose-400';
 toast.innerHTML = `
           <span>Overdue (&gt;10m): ${loc} (#${oid})${extraText} perlu prioritas!</span>
-          ${showDismissBtn ? `<button type="button" onclick="OverdueAlarmEngine.dismiss()" class="shrink-0 px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold text-xs border border-white/30 transition active:scale-95 cursor-pointer">Heningkan</button>` : ''}
+          ${showDismissBtn ? `<button type="button" onclick="OverdueAlarmEngine.dismiss()" class="shrink-0 px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold text-xs border border-white/30 transition active:scale-95 cursor-pointer">Tunda 3m</button>` : ''}
         `;
 container.appendChild(toast);
 this.activeToastEl = toast;
@@ -4432,9 +4471,8 @@ else if (toast.parentNode) toast.remove();
 },
 trigger(order, opts = {}) {
 if (!order || !order.orderId) return;
-if (this.silencedOrderIds.has(order.orderId)) return;
-if (!audioEnabled) return;
 const isDemo = order.orderId === 'DEMO-OVERDUE';
+if (!isDemo && this.isSnoozed(order.orderId)) return;
 const activeList = isDemo ? [order] : this.getActiveOverdueOrders();
 const extraCount = Math.max(0, activeList.length - 1);
 if (this.isRinging) {
@@ -4445,9 +4483,10 @@ this.showOverdueToast(order, extraCount);
 return;
 }
 this.isRinging = true;
+this.tickCount = 0;
 this.activeOrderId = order.orderId;
 this.activeLocation = order.location || 'Meja';
-playNotificationSound('overdue');
+this.notifyNativeFeedback(true);
 this.updateBannerUI();
 if (opts.notifyToast !== false) {
 this.showOverdueToast(order, extraCount);
@@ -4457,10 +4496,6 @@ renderBaristaKds();
 }
 this.intervalId = setInterval(() => {
 if (!this.isRinging) return;
-if (!audioEnabled) {
-this.stop(false);
-return;
-}
 if (this.activeOrderId !== 'DEMO-OVERDUE') {
 const remaining = this.getActiveOverdueOrders();
 if (remaining.length === 0) {
@@ -4480,18 +4515,20 @@ renderBaristaKds();
 }
 }
 }
-playNotificationSound('overdue');
+this.tickCount += 1;
+this.notifyNativeFeedback(true);
 }, this.REPEAT_INTERVAL_MS);
 },
-stop(markSilenced = true) {
+stop(markSnoozed = true) {
 if (this.intervalId) {
 clearInterval(this.intervalId);
 this.intervalId = null;
 }
-if (markSilenced && this.activeOrderId) {
-this.silencedOrderIds.add(this.activeOrderId);
+if (markSnoozed && this.activeOrderId && this.activeOrderId !== 'DEMO-OVERDUE') {
+this.snoozedUntil.set(this.activeOrderId, Date.now() + this.SNOOZE_MS);
 }
 this.isRinging = false;
+this.tickCount = 0;
 this.activeOrderId = null;
 this.activeLocation = '';
 this.clearOverdueToast();
@@ -4501,20 +4538,22 @@ renderBaristaKds();
 }
 },
 dismiss(orderId) {
+const untilMs = Date.now() + this.SNOOZE_MS;
 this.getActiveOverdueOrders().forEach(o => {
-this.silencedOrderIds.add(o.orderId);
+this.snoozedUntil.set(o.orderId, untilMs);
 });
-if (orderId) {
-this.silencedOrderIds.add(orderId);
+if (orderId && orderId !== 'DEMO-OVERDUE') {
+this.snoozedUntil.set(orderId, untilMs);
 }
-if (this.activeOrderId) {
-this.silencedOrderIds.add(this.activeOrderId);
+if (this.activeOrderId && this.activeOrderId !== 'DEMO-OVERDUE') {
+this.snoozedUntil.set(this.activeOrderId, untilMs);
 }
 this.stop(false);
-showToast('Alarm diheningkan.', 'slate');
+showToast('Alarm ditunda 3 menit. Akan berbunyi lagi jika pesanan belum siap.', 'slate');
 },
 onOrderStatusChanged(orderId, newStatus) {
 if (newStatus === 'SIAP SAJI' || newStatus === 'SELESAI' || newStatus === 'BATAL') {
+this.snoozedUntil.delete(orderId);
 if (this.isRinging && this.activeOrderId === orderId) {
 const remaining = this.getActiveOverdueOrders(orderId);
 if (remaining.length > 0) {
@@ -4563,11 +4602,11 @@ kdsBanner.innerHTML = `
               <span class="text-rose-600">${uiIcon('alert', 'ic-lg')}</span>
               <div>
                 <div class="font-semibold text-sm">Terlambat (&gt;10m): ${escapeHtml(this.activeLocation)} (#${escapeHtml(this.activeOrderId)})${extraLabel}</div>
-                <div class="text-xs text-rose-700">Bel menyala terus hingga semua pesanan &gt;10m ditandai siap saji atau diheningkan.</div>
+                <div class="text-xs text-rose-700">Bel menyala terus hingga pesanan ditandai siap saji atau ditunda 3 menit.</div>
               </div>
             </div>
             <button type="button" onclick="OverdueAlarmEngine.dismiss()" class="px-3.5 py-2 rounded-[10px] bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs transition active:scale-95 inline-flex items-center gap-1.5 cursor-pointer">
-              ${uiIcon('bell-off', 'ic-sm')} <span>Heningkan</span>
+              ${uiIcon('bell-off', 'ic-sm')} <span>Tunda 3m</span>
             </button>
           `;
 } else {
@@ -10575,7 +10614,7 @@ return `
                   <div class="flex items-center gap-1 shrink-0">
                     <span data-kds-stopwatch="${o.createdAtMs || 0}" class="px-2 py-0.5 rounded-full text-xs font-mono tabular-nums font-semibold ${timerCls}">${stopwatch}</span>
                     ${isAlarmRingingForThis ? `
-                      <button type="button" onclick="OverdueAlarmEngine.dismiss('${escapeHtml(o.orderId)}')" title="Heningkan alarm" aria-label="Heningkan alarm" class="p-1.5 rounded-[10px] bg-rose-600 text-white transition active:scale-95">
+                      <button type="button" onclick="OverdueAlarmEngine.dismiss('${escapeHtml(o.orderId)}')" title="Tunda alarm 3 menit" aria-label="Tunda alarm 3 menit" class="p-1.5 rounded-[10px] bg-rose-600 text-white transition active:scale-95">
                         ${uiIcon('bell-off', 'ic-sm')}
                       </button>
                     ` : ''}
@@ -11160,9 +11199,8 @@ showToast(`Overdue (>10m): ${o.location} (#${o.orderId}) perlu prioritas.`, 'pin
 }
 } else if (
 typeof OverdueAlarmEngine !== 'undefined' &&
-audioEnabled &&
 !OverdueAlarmEngine.isRinging &&
-!OverdueAlarmEngine.silencedOrderIds.has(o.orderId)
+!OverdueAlarmEngine.isSnoozed(o.orderId, nowMs)
 ) {
 OverdueAlarmEngine.trigger(o);
 }

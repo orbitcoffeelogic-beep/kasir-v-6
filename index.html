@@ -105,6 +105,9 @@
 <button id="headerCanaryBadge" type="button" onclick="showCanaryDiagnostics()" title="Mode uji Canary — klik untuk diagnostik" class="hidden cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-mono font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition">
 <svg class="ic ic-sm"><use href="#i-flask"/></svg><span>Canary</span>
 </button>
+<button id="headerAudioMutedBadge" type="button" onclick="toggleAudio()" title="Suara notifikasi sedang mati — klik untuk mengaktifkan" class="hidden cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white border border-rose-500 transition">
+<svg class="ic ic-sm"><use href="#i-bell-off"/></svg><span>Suara Mati</span>
+</button>
 <button id="headerCrewPill" type="button" onclick="openCrewSwitchModal()" title="Ganti profil kru" class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 transition">
 <span id="crewRoleDot" class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
 <span id="crewPillText" class="truncate max-w-[120px]">Dimas</span>
@@ -1558,7 +1561,7 @@ Simpan
 <button type="button" onclick="playNotificationSound('ready'); showToast('Memutar suara siap antar', 'emerald');" class="px-3 py-1.5 rounded-[10px] bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-medium transition">Siap antar</button>
 <button type="button" onclick="playNotificationSound('overdue'); showToast('Memutar bel terlambat', 'amber');" class="px-3 py-1.5 rounded-[10px] bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-medium transition">Bel terlambat</button>
 <button type="button" onclick="OverdueAlarmEngine.trigger({ orderId: 'DEMO-OVERDUE', location: 'Meja Demo' }); showToast('Simulasi alarm berjalan', 'amber');" class="px-3 py-1.5 rounded-[10px] bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-medium transition">Simulasi alarm</button>
-<button type="button" onclick="OverdueAlarmEngine.dismiss();" class="px-3 py-1.5 rounded-[10px] bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-medium transition">Heningkan</button>
+<button type="button" onclick="OverdueAlarmEngine.dismiss();" class="px-3 py-1.5 rounded-[10px] bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-medium transition">Tunda 3m</button>
 </div>
 </div>
 <div class="p-4 rounded-[14px] bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">

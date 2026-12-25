@@ -155,6 +155,7 @@ table{border-collapse:collapse;text-indent:0}
 .leading-none{line-height:1}
 .font-medium{font-weight:500}
 .justify-end{justify-content:flex-end}
+.border-rose-500{border-color:#f43f5e}
 .bg-white{background-color:#ffffff}
 .w-2{width:0.5rem}
 .h-2{height:0.5rem}
@@ -380,7 +381,6 @@ table{border-collapse:collapse;text-indent:0}
 .bg-slate-300{background-color:#cbd5e1}
 .cursor-not-allowed{cursor:not-allowed}
 .border-amber-400{border-color:#fbbf24}
-.border-rose-500{border-color:#f43f5e}
 .border-emerald-500{border-color:#10b981}
 .bg-emerald-50\/30{background-color:rgba(236,253,245,0.3)}
 .border-blue-500{border-color:#3b82f6}
@@ -495,6 +495,7 @@ table{border-collapse:collapse;text-indent:0}
 .hover\:opacity-90:hover{opacity:0.9}
 .hover\:text-slate-900:hover{color:#0f172a}
 .hover\:bg-amber-100:hover{background-color:#fef3c7}
+.hover\:bg-rose-700:hover{background-color:#be123c}
 .hover\:bg-slate-50:hover{background-color:#f8fafc}
 .hover\:bg-slate-100:hover{background-color:#f1f5f9}
 .hover\:bg-blue-700:hover{background-color:#1d4ed8}
@@ -531,7 +532,6 @@ table{border-collapse:collapse;text-indent:0}
 .file\:bg-slate-100::file-selector-button{background-color:#f1f5f9}
 .file\:text-slate-700::file-selector-button{color:#334155}
 .hover\:file\:bg-slate-200:hover::file-selector-button{background-color:#e2e8f0}
-.hover\:bg-rose-700:hover{background-color:#be123c}
 .hover\:bg-white:hover{background-color:#ffffff}
 .hover\:border-blue-300:hover{border-color:#93c5fd}
 .hover\:bg-amber-700:hover{background-color:#b45309}
