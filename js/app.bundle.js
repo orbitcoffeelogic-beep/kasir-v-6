@@ -4845,13 +4845,13 @@ return;
 voidPin = enteredPin;
 trimmedReason = (authRes.reason ? authRes.reason + ' — ' : '') + 'Void disetujui Supervisor (Operator: ' + activeCrew.nama + ')';
 }
-if (typeof OverdueAlarmEngine !== 'undefined') {
-OverdueAlarmEngine.onOrderStatusChanged(orderId, 'BATAL');
-}
 order.status = 'BATAL';
 order.paymentStatus = 'BATAL';
 order.syncStatus = 'pending';
 order.lastModifiedAtMs = Date.now();
+if (typeof OverdueAlarmEngine !== 'undefined') {
+OverdueAlarmEngine.onOrderStatusChanged(orderId, 'BATAL');
+}
 appState.piutangAktif = appState.piutangAktif.filter(p => p.order_id !== orderId);
 if (typeof PosIDB !== 'undefined' && PosIDB.db) {
 PosIDB.delete('piutang_aktif', orderId);
@@ -4869,14 +4869,14 @@ actor: activeCrew.nama || 'Kasir'
 });
 }
 function updateProductionStatus(orderId, newStatus) {
-if (typeof OverdueAlarmEngine !== 'undefined') {
-OverdueAlarmEngine.onOrderStatusChanged(orderId, newStatus);
-}
 const order = appState.orders.find(o => o.orderId === orderId);
 if (!order) return;
 order.status = newStatus;
 order.syncStatus = 'pending';
 order.lastModifiedAtMs = Date.now();
+if (typeof OverdueAlarmEngine !== 'undefined') {
+OverdueAlarmEngine.onOrderStatusChanged(orderId, newStatus);
+}
 if (newStatus === 'SIAP SAJI') {
 order.items.forEach(it => it.done = true);
 playNotificationSound('ready');
@@ -11226,17 +11226,20 @@ this.sentinel = null;
 }
 },
 init() {
-if (!('wakeLock' in navigator)) return;
+const hasWakeLock = ('wakeLock' in navigator);
+if (hasWakeLock) {
 this.requestWakeLock();
+}
 document.addEventListener('visibilitychange', () => {
 if (document.visibilityState === 'visible') {
-this.requestWakeLock();
+if (hasWakeLock) this.requestWakeLock();
 if (typeof ThermalPrinterEngine !== 'undefined' && !ThermalPrinterEngine._manualDisconnect && !ThermalPrinterEngine.bluetoothCharacteristic) {
 ThermalPrinterEngine._reconnectAttempts = 0;
 ThermalPrinterEngine.ensureConnected().catch(() => {});
 }
 }
 });
+if (hasWakeLock) {
 const acquireOnFirstTap = () => {
 if (!this.sentinel || this.sentinel.released) {
 this.requestWakeLock();
@@ -11244,6 +11247,7 @@ this.requestWakeLock();
 };
 document.addEventListener('touchstart', acquireOnFirstTap, { passive: true, once: true });
 document.addEventListener('click', acquireOnFirstTap, { passive: true, once: true });
+}
 }
 };
 window.onload = async function () {
@@ -11908,7 +11912,8 @@ ThemeCockpitEngine.init();
 if (typeof VoiceAnnouncerEngine !== 'undefined' && typeof VoiceAnnouncerEngine.restorePrefUI === 'function') {
 VoiceAnnouncerEngine.restorePrefUI();
 }
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+const isNativeApk = Boolean(window.CaptainNative) || location.hostname === 'appassets.androidplatform.net';
+if (!isNativeApk && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
 navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
 if (navigator.onLine && typeof reg.update === 'function') reg.update().catch(() => {});
 }).catch(err => {
@@ -12674,11 +12679,52 @@ return false;
 }
 return Boolean(this.bluetoothCharacteristic && this.bluetoothDevice && this.bluetoothDevice.gatt && this.bluetoothDevice.gatt.connected);
 },
+_resolveNativeReconnectWaiters(success) {
+if (!Array.isArray(this._nativeBtReconnectWaiters) || this._nativeBtReconnectWaiters.length === 0) return;
+const waiters = this._nativeBtReconnectWaiters.splice(0, this._nativeBtReconnectWaiters.length);
+this._nativeBtReconnectPromise = null;
+waiters.forEach(fn => { try { fn(Boolean(success)); } catch (_) {} });
+},
+_awaitNativeAutoConnect(timeoutMs = 6000) {
+if (!this.hasNativeBt()) return Promise.resolve(false);
+this._installNativeBtCallbacks();
+if (window.CaptainNative.btIsConnected()) {
+const name = window.CaptainNative.btGetConnectedName() || 'Thermal Printer';
+this.bluetoothDevice = { name, id: '', isNativeSpp: true };
+this.bluetoothCharacteristic = { isNativeSpp: true };
+return Promise.resolve(true);
+}
+if (this._nativeBtReconnectPromise) return this._nativeBtReconnectPromise;
+if (!Array.isArray(this._nativeBtReconnectWaiters)) this._nativeBtReconnectWaiters = [];
+this._nativeBtReconnectPromise = new Promise(resolve => {
+let settled = false;
+const finish = (ok) => {
+if (settled) return;
+settled = true;
+clearTimeout(timer);
+resolve(Boolean(ok));
+};
+const timer = setTimeout(() => {
+this._resolveNativeReconnectWaiters(false);
+finish(false);
+}, timeoutMs);
+this._nativeBtReconnectWaiters.push(finish);
+try {
+window.CaptainNative.btAutoConnectLast();
+} catch (_) {
+this._resolveNativeReconnectWaiters(false);
+finish(false);
+}
+});
+return this._nativeBtReconnectPromise;
+},
 _installNativeBtCallbacks() {
 if (this._nativeBtCallbacksInstalled || !this.hasNativeBt()) return;
 this._nativeBtCallbacksInstalled = true;
 this._nativeBtPendingWrites = new Map();
 this._nativeBtWriteSeq = 0;
+this._nativeBtReconnectWaiters = [];
+this._nativeBtReconnectPromise = null;
 window.__captainNativeBtEvent = (status, name, detail) => {
 this.isBluetoothConnecting = false;
 if (status === 'connected' || status === 'restored') {
@@ -12687,20 +12733,25 @@ const printerName = name || 'Thermal Printer';
 this.bluetoothDevice = { name: printerName, id: detail || '', isNativeSpp: true };
 this.bluetoothCharacteristic = { isNativeSpp: true };
 this.updateBluetoothUI('connected', printerName);
+this._resolveNativeReconnectWaiters(true);
 showToast(
 status === 'restored'
 ? `Printer Bluetooth (${printerName}) tersambung kembali.`
 : `Terhubung ke printer Bluetooth: ${printerName}!`,
 'emerald'
 );
+} else if (status === 'reconnect_failed') {
+this._resolveNativeReconnectWaiters(false);
 } else if (status === 'disconnected' || status === 'cancelled') {
 this.bluetoothDevice = null;
 this.bluetoothCharacteristic = null;
 this.updateBluetoothUI('disconnected');
+this._resolveNativeReconnectWaiters(false);
 } else if (status === 'error') {
 this.bluetoothDevice = null;
 this.bluetoothCharacteristic = null;
 this.updateBluetoothUI('disconnected');
+this._resolveNativeReconnectWaiters(false);
 if (detail) {
 showToast(`Gagal koneksi Bluetooth: ${detail}`, 'pink');
 }
@@ -12893,8 +12944,7 @@ this.bluetoothCharacteristic = { isNativeSpp: true };
 return true;
 }
 if (this._manualDisconnect) return false;
-window.CaptainNative.btAutoConnectLast();
-return false;
+return await this._awaitNativeAutoConnect(6000);
 }
 if (this.bluetoothCharacteristic && this.bluetoothDevice && this.bluetoothDevice.gatt && this.bluetoothDevice.gatt.connected) {
 return true;
@@ -13503,7 +13553,7 @@ placeholder.classList.remove('hidden');
 async printCustomerReceipt(order) {
 if (!order) return;
 const s = this.getSettings();
-if (!this.bluetoothCharacteristic && this.bluetoothDevice && !this._manualDisconnect) {
+if (!this.bluetoothCharacteristic && (this.bluetoothDevice || this.hasNativeBt()) && !this._manualDisconnect) {
 await this.ensureConnected();
 }
 if (this.bluetoothCharacteristic) {
@@ -13535,7 +13585,7 @@ window.print();
 async printBaristaChecker(order) {
 if (!order) return;
 const s = this.getSettings();
-if (!this.bluetoothCharacteristic && this.bluetoothDevice && !this._manualDisconnect) {
+if (!this.bluetoothCharacteristic && (this.bluetoothDevice || this.hasNativeBt()) && !this._manualDisconnect) {
 await this.ensureConnected();
 }
 if (this.bluetoothCharacteristic) {
@@ -13811,7 +13861,7 @@ return false;
 },
 async openCashDrawer(options = {}) {
 const isSilent = options.silent === true;
-if (!this.bluetoothCharacteristic && this.bluetoothDevice && !this._manualDisconnect) {
+if (!this.bluetoothCharacteristic && (this.bluetoothDevice || this.hasNativeBt()) && !this._manualDisconnect) {
 await this.ensureConnected();
 }
 if (!this.bluetoothCharacteristic) {
