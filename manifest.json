@@ -1,0 +1,25 @@
+{
+  "name": "Captain Coffee — POS Kasir & KDS Barista",
+  "short_name": "Captain POS",
+  "description": "Smart Cafe Operations, POS Kasir, Radar Meja 2D & KDS Barista Offline-First v6.0",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#090D16",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
